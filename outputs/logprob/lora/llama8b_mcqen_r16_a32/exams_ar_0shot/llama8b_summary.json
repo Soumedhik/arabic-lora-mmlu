@@ -1,0 +1,26 @@
+{
+  "model": "meta-llama/Llama-3.1-8B-Instruct",
+  "adapter": "/l/users/dang.nguyen/checkpoints/dllora/llama8b_mcqen_r16_a32",
+  "benchmark": "exams_ar",
+  "scoring": "letter_logprob",
+  "shots": 0,
+  "questions": 537,
+  "accuracy": 0.5382,
+  "unparsed_rate": 0.0,
+  "chance": 0.25,
+  "always_A": 0.2365,
+  "pred_counts": {
+    "A": 151,
+    "B": 152,
+    "C": 121,
+    "D": 113
+  },
+  "accuracy_by_group": null,
+  "accuracy_by_task": {
+    "الأحياء": 0.2857,
+    "الاجتماعيات": 0.4743,
+    "الدراسات الإسلامية": 0.5205,
+    "العلوم": 0.7739,
+    "الفيزياء": 0.5476
+  }
+}

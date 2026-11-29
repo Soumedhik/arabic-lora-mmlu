@@ -1,0 +1,39 @@
+{
+  "model": "meta-llama/Llama-3.1-8B-Instruct",
+  "adapter": "/l/users/dang.nguyen/checkpoints/dllora/llama8b_mcqar_r16_a32_s43",
+  "benchmark": "arabicmmlu",
+  "scoring": "letter_logprob",
+  "shots": 0,
+  "rotation": 4,
+  "questions": 340,
+  "accuracy": 0.6294,
+  "unparsed_rate": 0.0,
+  "chance": 0.2,
+  "always_A": 0.4088,
+  "pred_counts": {
+    "A": 125,
+    "B": 79,
+    "C": 51,
+    "D": 49,
+    "E": 36
+  },
+  "accuracy_by_group": {
+    "Humanities": 0.6555,
+    "Language": 0.6168,
+    "Other": 0.6667,
+    "STEM": 0.5,
+    "Social Science": 0.5
+  },
+  "accuracy_by_task": {
+    "Arabic Language (Grammar)": 0.6168,
+    "Biology (High School)": 0.0,
+    "Driving Test": 1.0,
+    "General Knowledge": 0.0,
+    "General Knowledge (Middle School)": 1.0,
+    "Geography (Middle School)": 0.5,
+    "Islamic Studies (High School)": 0.7647,
+    "Islamic Studies (Primary School)": 1.0,
+    "Law (Professional)": 0.6337,
+    "Math (Primary School)": 1.0
+  }
+}

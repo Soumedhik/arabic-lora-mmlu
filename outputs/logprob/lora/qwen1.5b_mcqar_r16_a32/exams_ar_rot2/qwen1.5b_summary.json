@@ -1,0 +1,27 @@
+{
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "adapter": "/l/users/dang.nguyen/checkpoints/dllora/qwen1.5b_mcqar_r16_a32",
+  "benchmark": "exams_ar",
+  "scoring": "letter_logprob",
+  "shots": 0,
+  "rotation": 2,
+  "questions": 537,
+  "accuracy": 0.4227,
+  "unparsed_rate": 0.0,
+  "chance": 0.25,
+  "always_A": 0.2421,
+  "pred_counts": {
+    "A": 129,
+    "B": 129,
+    "C": 143,
+    "D": 136
+  },
+  "accuracy_by_group": null,
+  "accuracy_by_task": {
+    "الأحياء": 0.4571,
+    "الاجتماعيات": 0.3676,
+    "الدراسات الإسلامية": 0.4384,
+    "العلوم": 0.5565,
+    "الفيزياء": 0.3571
+  }
+}
