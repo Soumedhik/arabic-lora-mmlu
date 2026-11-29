@@ -1,4 +1,4 @@
-"""Log-probability multiple-choice evaluation on ArabicMMLU and English MMLU.
+"""Log-probability multiple-choice evaluation on ArabicMMLU, English MMLU and Arabic EXAMS (MCQ study; tab:mcq).
 
 Same prompts as inference.py, but the answer is the option letter with the highest next-token
 probability (as in the ArabicMMLU paper) instead of a parsed greedy generation. So there is no
@@ -7,7 +7,7 @@ parsing, no unparsed answers, and no dependence on the format of the reply ('A',
     python logprob.py --model llama8b
     python logprob.py --model qwen7b --benchmarks mmlu --shots 0 --limit 50
     python logprob.py --model llama8b --adapter <adapter dir> --output_dir ../outputs/logprob/lora/<run>
-    python logprob.py --model llama8b --circular      # also every rotation of the options (0-shot)
+    python logprob.py --model llama8b --circular      # every rotation of the options, 0-shot (instead of --shots)
 
 Writes <output_dir>/<benchmark>_<k>shot/<model>.jsonl and <model>_summary.json (circular:
 <benchmark>_rot<j>/), in the format of inference.py, so the analysis scripts read them unchanged.
@@ -19,11 +19,9 @@ import math
 import os
 from pathlib import Path
 
-from data import EXTRA_LOADERS, LOADERS, snapshot
-from debiased import rotate
-from inference import dev_examples
+from data import EXTRA_LOADERS, LOADERS, dev_examples, snapshot
 from models import MODELS
-from prompts import LETTERS, encode
+from prompts import LETTERS, encode, rotate
 from results import unpack_outputs, write_results
 
 OUT_DIR = Path(os.environ.get("OUT_DIR", Path(__file__).resolve().parent.parent / "outputs" / "logprob" / "baseline"))
@@ -66,6 +64,7 @@ def letter_ids(tok) -> dict[str, list[int]]:
 
 
 def load_model(name: str, adapter: Path | None):
+    """Tokenizer and model in bf16 on the GPU; with an adapter, the LoRA update is merged into the weights."""
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -77,6 +76,7 @@ def load_model(name: str, adapter: Path | None):
     if adapter:
         from peft import PeftModel
 
+        # merge W + (alpha / r) * B @ A into one matrix: same answers, the speed of the base model
         model = PeftModel.from_pretrained(model, str(adapter)).merge_and_unload()
     return tok, model.eval()
 
@@ -85,25 +85,30 @@ def score(tok, model, prompts: list[list[int]], ids: dict[str, list[int]], batch
     """Per prompt: log-probability of each option letter A-E as the next token (summed over its variants)."""
     import torch
 
+    device = next(model.parameters()).device  # cuda for the evaluation runs, cpu works too (demo.py)
     pad = tok.pad_token_id if tok.pad_token_id is not None else (tok.eos_token_id or 0)
     order = sorted(range(len(prompts)), key=lambda i: len(prompts[i]), reverse=True)  # longest first
     result = [None] * len(prompts)
     start = 0
     while start < len(order):
+        # 1. a batch of similar-length prompts whose padded size fits in batch_tokens
         width = len(prompts[order[start]])
         n = max(1, batch_tokens // width)
         batch = order[start: start + n]
         start += n
+        # 2. left padding, so the last position of every row is where the answer's first token comes next
         input_ids = torch.full((len(batch), width), pad, dtype=torch.long)
         mask = torch.zeros((len(batch), width), dtype=torch.long)
-        for row, i in enumerate(batch):  # left padding: the last position is the next-token position
+        for row, i in enumerate(batch):
             p = prompts[i]
             input_ids[row, width - len(p):] = torch.tensor(p)
             mask[row, width - len(p):] = 1
         position_ids = (mask.cumsum(-1) - 1).clamp(min=0)  # real tokens start at position 0
+        # 3. one forward pass; keep only the logits of the last position (the next-token distribution)
         with torch.no_grad():
-            logits = model(input_ids=input_ids.cuda(), attention_mask=mask.cuda(),
-                           position_ids=position_ids.cuda(), logits_to_keep=1).logits[:, -1].float()
+            logits = model(input_ids=input_ids.to(device), attention_mask=mask.to(device),
+                           position_ids=position_ids.to(device), logits_to_keep=1).logits[:, -1].float()
+        # 4. log-probability of each letter = log of the summed probability of its token variants
         logp = torch.log_softmax(logits, dim=-1)
         per_letter = torch.stack([torch.logsumexp(logp[:, ids[l]], dim=-1) for l in LETTERS], dim=-1).cpu().tolist()
         for row, i in enumerate(batch):
@@ -148,12 +153,12 @@ def main():
     print("letter token ids:", ids, flush=True)
     for bench in args.benchmarks:
         test = {**LOADERS, **EXTRA_LOADERS}[bench]("test")[: args.limit]
-        if args.circular:
+        if args.circular:  # 0-shot, one output folder per rotation j of the options
             for j in range(len(LETTERS)):
                 rows = [rotate(r, j) for r in test if j < len(r["options"])]
                 if rows:
                     run(args, tok, model, ids, bench, f"rot{j}", rows, None, 0, {"shots": 0, "rotation": j})
-        else:
+        else:  # original option order, k few-shot examples from the dev split
             for k in args.shots:
                 run(args, tok, model, ids, bench, f"{k}shot", test, dev_examples(bench, k) if k else None, k,
                     {"shots": k})

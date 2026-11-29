@@ -13,12 +13,13 @@
 #   e.g. sbatch -J qwen7b_cidar_r16_a32 run_lora_logprob.sbatch qwen7b qwen7b_cidar_r16_a32 --data cidar --r 16 --alpha 32
 # One conda env (torch, transformers, peft, trl) is used for training and evaluation.
 set -euo pipefail
+STORE=${STORE:-/nfs-stor/$USER/arabic-lora}   # env, model cache and adapters live here
 model=$1; run=$2; shift 2
-ckpt=${CKPT_DIR:-/l/users/$USER/checkpoints/dllora}/$run
+ckpt=${CKPT_DIR:-$STORE/checkpoints/dllora}/$run
 
 source /apps/local/anaconda3/conda_init.sh
-conda activate /l/users/$USER/envs/nlp
-export HF_HOME=/l/users/$USER/hf_cache HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+conda activate $STORE/envs/nlp
+export HF_HOME=$STORE/hf_cache HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 echo "host $(hostname)  job $SLURM_JOB_ID  model $model  run $run  args $*"
 nvidia-smi --query-gpu=name,memory.used,utilization.gpu --format=csv
 

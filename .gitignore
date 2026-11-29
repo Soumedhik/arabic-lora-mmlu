@@ -6,12 +6,16 @@ __pycache__/
 logs/*
 !logs/.gitkeep
 
-# model weights and adapters
+# model weights and adapters (except the small demo adapters)
 checkpoints/
 *.safetensors
 *.bin
+!demo/adapters/**
+
+# output of demo.py
+demo_output/
 
 # per-question outputs are committed zipped (outputs/raw_outputs.zip) and unzipped on run
 outputs/**/*.jsonl
 *.zip
-!outputs/raw_outputs.zip
+!outputs/raw_outputs*.zip

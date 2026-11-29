@@ -9,6 +9,7 @@ arabicmmlu_rot<j> folders). Prints, over the 5 models:
   3. consensus: questions every model gets right / wrong, and tasks where the models disagree
   4. position bias per task: how much more often a model answers 'A' than the gold answer is 'A'
   5. circular accuracy per task (only for models whose rotations are all there)
+Supporting analysis of the base models (the subject-level statements of the report).
 """
 import argparse
 import re

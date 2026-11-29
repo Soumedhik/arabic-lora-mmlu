@@ -7,6 +7,8 @@ Reads <outputs>/logprob/baseline and <outputs>/logprob/lora/<run>. For each benc
 0-shot and 3-shot accuracy, the circular accuracy (mean over all rotations of the options), the share of
 answers that are 'A', and for ArabicMMLU the number of tasks that improved. Differences come with a
 paired McNemar z (0-shot, 3-shot) and a 95% interval (circular), computed over the same questions.
+
+Report: the numbers of tab:mcq and of the MCQ and control paragraphs.
 """
 import argparse
 import math
@@ -26,6 +28,8 @@ def share_a(recs):
 
 
 def mcnemar_z(base, run):
+    """Paired test on the same questions: only questions where the two models disagree count.
+    z = (gained - lost) / sqrt(gained + lost); |z| > 1.96 means p < 0.05, |z| > 3.3 means p < 0.001."""
     gained = sum(not b["correct"] and r["correct"] for b, r in zip(base, run))
     lost = sum(b["correct"] and not r["correct"] for b, r in zip(base, run))
     return (gained - lost) / math.sqrt(gained + lost) if gained + lost else 0.0
@@ -74,6 +78,7 @@ def main():
                     recs = read_jsonl(path)
                     parts.append(f"{k}-shot {accuracy(recs):.1f} ({accuracy(recs) - accuracy(base[k]):+.1f}, "
                                  f"z={mcnemar_z(base[k], recs):+.1f})")
+            # 95% interval of the mean per-question change (each question counts once, whatever its rotations)
             diffs = [run_circ[i] - base_circ[i] for i in base_circ]
             half = 1.96 * statistics.pstdev(diffs) / math.sqrt(len(diffs))
             line = (f"  {run}: " + ", ".join(parts)

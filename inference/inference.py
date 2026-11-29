@@ -1,4 +1,7 @@
-"""Greedy multiple-choice evaluation on ArabicMMLU and English MMLU.
+"""Greedy multiple-choice evaluation on ArabicMMLU and English MMLU (CIDAR study; report table tab:main).
+
+The model writes a short answer (greedy, up to 16 tokens) and results.parse_letter reads the first option
+letter from it; an answer without a clear letter counts as wrong. Runs on vLLM.
 
     python inference.py --model llama8b
     python inference.py --model qwen7b --benchmarks mmlu --shots 0 --limit 50
@@ -9,10 +12,9 @@ Settings that already have output are skipped.
 """
 import argparse
 import os
-from collections import defaultdict
 from pathlib import Path
 
-from data import LOADERS
+from data import LOADERS, dev_examples
 from models import MODELS, load_llm
 from prompts import encode
 from results import make_records, unpack_outputs, write_results
@@ -31,16 +33,6 @@ def parse_args():
     p.add_argument("--limit", type=int, default=None, help="only the first N questions")
     p.add_argument("--seed", type=int, default=42)
     return p.parse_args()
-
-
-def dev_examples(bench: str, k: int) -> dict:
-    """Dev questions grouped by task (the few-shot pool)."""
-    dev = defaultdict(list)
-    for r in LOADERS[bench]("dev"):
-        dev[r["task"]].append(r)
-    if k > min(len(v) for v in dev.values()):
-        raise SystemExit(f"{bench}: some task has fewer than {k} dev examples")
-    return dev
 
 
 def run(args, llm, bench: str, k: int) -> None:

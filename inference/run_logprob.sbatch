@@ -12,12 +12,13 @@
 #   e.g. sbatch run_logprob.sbatch llama8b mistral gemma2 qwen7b qwen1.5b
 #        sbatch run_logprob.sbatch llama8b -- --circular
 set -uo pipefail
+STORE=${STORE:-/nfs-stor/$USER/arabic-lora}   # env, model cache and adapters live here
 models=(); extra=()
 while (($#)); do [[ $1 == -- ]] && { shift; extra=("$@"); break; }; models+=("$1"); shift; done
 
 source /apps/local/anaconda3/conda_init.sh
-conda activate /l/users/$USER/envs/nlp
-export HF_HOME=/l/users/$USER/hf_cache HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+conda activate $STORE/envs/nlp
+export HF_HOME=$STORE/hf_cache HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 echo "host $(hostname)  job $SLURM_JOB_ID  models ${models[*]}  extra ${extra[*]}"
 nvidia-smi --query-gpu=name,memory.used,utilization.gpu --format=csv
 

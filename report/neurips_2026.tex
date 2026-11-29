@@ -1,0 +1,50 @@
+\documentclass{article}
+\usepackage{hyphenat}
+\usepackage[main,final]{neurips_2026}
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+
+\title{Closing the Arabic-English Gap in Small LLMs:\\
+LoRA Fine-Tuning for Language Understanding}
+
+\author{
+Soumedhik Bharati \quad Dang Quy Nguyen\\
+  Mohamed bin Zayed University of Artificial Intelligence \\
+  AI7102: Introduction to Deep Learning
+}
+
+\begin{document}
+\maketitle
+
+\paragraph{Problem Statement:}
+Smaller Large Language Models (LLMs) perform noticeably better in high-resource languages such as English than in low- or medium-resource languages such as Arabic. This limits their usefulness for Arabic speakers. This gap is hard to close because Arabic is morphologically rich, has less training data than English, and is split into more tokens by tokenizers originally designed for English. Through this project, we study whether parameter-efficient fine-tuning (PEFT) can narrow this gap cheaply and how much of this can be attributed to tokenization.
+
+\paragraph{Dataset}
+We evaluate on ArabicMMLU~\cite{koto2024arabicmmlu}, a benchmark of 14,575 multiple-choice questions across 40 tasks sourced from school exams in the Gulf, Levant, and North Africa. The standard (English) MMLU \cite{hendrycks2021measuringmassivemultitasklanguage} is presented as the standard English baseline. We chose them because they cover comparable knowledge-intensive tasks in both languages. For LoRA fine-tuning, we use CIDAR~\cite{alyafeai-etal-2024-cidar}, a set of 10,000 Arabic instruction-response pairs. No benchmark data will be used for training to prevent data-leakage.
+
+\paragraph{Proposed approach:}
+Firstly, we measure the baseline Arabic-English gap by the following steps. We evaluate multiple small open-weight LLMs in zero-shot and few-shot settings on ArabicMMLU and on English MMLU as the Arabic and English datasets, respectively. We propose to use Low-Rank Adaptation (LoRA)~\cite{hu2021loralowrankadaptationlarge}, which freezes the pretrained model and trains only small low-rank matrices added to the attention layers. The weight update is $\Delta W = BA$ with rank $r \ll d$. We fine-tune multiple small LLMs on Arabic data using the standard cross-entropy loss and ablate the rank $r$, the scaling factor $\alpha$, and the training set size. We analyze failures and present observations.
+
+Secondly, we measure tokenizer fertility (tokens per word) in Arabic and English to test whether tokenization explains part of the gap. We also run a subject-level error analysis on ArabicMMLU to identify where fine-tuning helps and where it fails. Analyzing these failure cases shows whether the remaining errors come from tokenization, limited Arabic knowledge, or the task format itself.
+
+\paragraph{Models}
+We evaluate the following five instruction-tuned open-weight models: Llama-3.1-8B-Instruct \cite{touvron2023llamaopenefficientfoundation}, Mistral-7B-Instruct-v0.3 \cite{jiang2023mistral7b}, Gemma-2-9B-it \cite{gemma_2024}, Qwen2.5-7B-Instruct \cite{qwen2.5}, and Qwen2.5-1.5B-Instruct \cite{qwen2}.
+
+\paragraph{Compute and software:}
+For evaluation, libraries such as PyTorch, Hugging Face Transformers, and PEFT will be used. Experiments will run on the MBZUAI lab workstations. Key results will be re-run on an A100 cluster to verify reproducibility. Fixed random seeds will be used for all runs.
+
+\paragraph{Team and task division:}
+\textbf{Soumedhik Bharati} (ID: 200010252): baseline evaluation, LoRA fine-tuning (main model), rank and alpha ablation studies, and tokenizer analysis.\\
+\textbf{Dang Quy Nguyen} (ID: 200010196): baseline evaluation, LoRA fine-tuning on additional models, subject-level error analysis, reproducibility, and final demo.\\
+Both members will contribute to interpreting the findings and preparing the report and video.
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}

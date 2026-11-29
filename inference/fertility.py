@@ -4,6 +4,7 @@
 
 Text per question = context + question + options; words are whitespace-separated; no special tokens.
 The two benchmarks are not translations of each other, so the Arabic/English ratio is indicative only.
+Report: tab:models (tokens per word and the Arabic/English ratio).
 """
 import os
 from pathlib import Path

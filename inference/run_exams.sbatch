@@ -12,10 +12,11 @@
 #   <run> = base for the model without an adapter, or the name of a trained run, e.g.
 #   sbatch run_exams.sbatch llama8b:base llama8b:llama8b_mcqar_r16_a32 qwen7b:base
 set -euo pipefail
+STORE=${STORE:-/nfs-stor/$USER/arabic-lora}   # env, model cache and adapters live here
 source /apps/local/anaconda3/conda_init.sh
-conda activate /l/users/$USER/envs/nlp
-export HF_HOME=/l/users/$USER/hf_cache HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
-ckpts=${CKPT_DIR:-/l/users/$USER/checkpoints/dllora}
+conda activate $STORE/envs/nlp
+export HF_HOME=$STORE/hf_cache HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+ckpts=${CKPT_DIR:-$STORE/checkpoints/dllora}
 for spec in "$@"; do
   model=${spec%%:*}; run=${spec#*:}
   echo "=== $model $run $(date -Is)"

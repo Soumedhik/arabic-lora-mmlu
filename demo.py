@@ -15,9 +15,10 @@ What it does
   3. Loads the adapters in demo/adapters/ that were trained with finetune/train_lora.py
         CIDAR = LoRA on 10k Arabic instruction pairs,  MCQ = LoRA on 14.6k Arabic multiple-choice questions.
   4. Scores every question with the base model and each adapter by the probability of the option letters
-     (inference/logprob.py), in all four rotations of the options (inference/debiased.py, "circular" evaluation).
+     (inference/logprob.py), in all four rotations of the options (prompts.rotate, the "circular" evaluation).
   5. Prints accuracy, circular accuracy, how often the model answers the same letter whatever the content,
-     the answer-letter distribution, and one worked example; saves demo_output/demo.png and results.json.
+     the answer-letter distribution, and one worked example; saves demo_output/demo.png and results.json
+     (summary and the answer of each model to every question in every rotation).
 
 The 48 questions are a seeded random sample (seed 42) of ArabicMMLU test questions with four options, and the
 training pairs are a seeded sample of the MCQ data, so none of the questions is in the training data. With so
@@ -29,6 +30,7 @@ import json
 import math
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -37,9 +39,8 @@ sys.path.insert(0, str(ROOT / "inference"))
 import torch  # noqa: E402
 from transformers import AutoModelForCausalLM, AutoTokenizer, set_seed  # noqa: E402
 
-from debiased import rotate  # noqa: E402  (shift the options, move the gold letter with its option)
 from logprob import letter_ids, score  # noqa: E402  (next-token log-probability of the letters A-E)
-from prompts import LETTERS, encode  # noqa: E402  (ArabicMMLU chat prompt)
+from prompts import LETTERS, encode, rotate  # noqa: E402  (ArabicMMLU chat prompt; rotation of the options)
 
 MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 SHIPPED = {"CIDAR": ROOT / "demo" / "adapters" / "qwen1.5b_cidar_r16_a32",
@@ -66,6 +67,7 @@ def parse_args():
 
 
 def load_base(name: str, device: str):
+    """Tokenizer and model; bf16 on a GPU, float32 on a CPU."""
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
     tok = AutoTokenizer.from_pretrained(name)
     model = AutoModelForCausalLM.from_pretrained(name, dtype=dtype).to(device)
@@ -137,6 +139,7 @@ def evaluate(model, tok, ids, rows: list[dict], batch_tokens: int) -> list[list[
 
 
 def summarize(res: list[list[dict]]) -> dict:
+    """The demo's numbers for one model. res[i][j] is question i in rotation j."""
     n = len(res)
     pooled = [sum(res[i][j]["pred"] == l for i in range(n) for j in range(N_OPTIONS)) / (n * N_OPTIONS)
               for l in LETTERS[:N_OPTIONS]]
@@ -209,12 +212,13 @@ def plot(summary: dict, n: int, path: Path):
         d = summary[name]["answer_letter_share_all_rotations"]
         xs = [x + (k - (len(names) - 1) / 2) * w for x in range(N_OPTIONS)]
         a.bar(xs, [100 * d[l] for l in LETTERS[:N_OPTIONS]], w, color=COLORS.get(name, "#8d8c86"), label=name)
-    a.axhline(25, color="#0b0b0b", lw=0.8, ls="--")
-    a.text(N_OPTIONS - 0.5, 26, "correct answer: 25%", ha="right", va="bottom", fontsize=8)
+    a.axhline(25, color="#0b0b0b", lw=0.8, ls="--", label="correct answer (25% each letter)")
     a.set_xticks(range(N_OPTIONS), LETTERS[:N_OPTIONS])
     a.set_ylabel("% of answers (all rotations)")
     a.set_title("Which letter does the model answer?", loc="left", fontsize=10)
-    a.legend(frameon=False, fontsize=8)
+    top = max(100 * summary[n]["answer_letter_share_all_rotations"][l] for n in names for l in LETTERS[:N_OPTIONS])
+    a.set_ylim(0, max(top, 25) * 1.35)  # room for the legend above the bars
+    a.legend(frameon=False, fontsize=8, ncol=2, loc="upper left")
     metrics = [("accuracy_original_order", "Accuracy\n(original order)"), ("accuracy_circular", "Circular\naccuracy"),
                ("same_letter_in_all_rotations", "Same letter in\nall 4 rotations")]
     for k, name in enumerate(names):
@@ -275,14 +279,13 @@ def main():
     conditions = ["Base"] + (["MCQ (demo-trained)"] if args.train else []) + list(adapters)
     results = {}
     for name in conditions:
+        # one set of base weights; "Base" switches every adapter off, otherwise one adapter is switched on
         if name == "Base":
-            if isinstance(model, PeftModel):
-                with model.disable_adapter():
-                    results[name] = evaluate(model, tok, ids, rows, batch_tokens)
-            else:
-                results[name] = evaluate(model, tok, ids, rows, batch_tokens)
+            active = model.disable_adapter() if isinstance(model, PeftModel) else nullcontext()
         else:
             model.set_adapter(name)
+            active = nullcontext()
+        with active:
             results[name] = evaluate(model, tok, ids, rows, batch_tokens)
         print(f"  {name}: done ({time.time() - t0:.0f}s)", flush=True)
 
@@ -291,9 +294,19 @@ def main():
     i, why = pick_example(rows, results, conditions)
     print_example(rows, results, i, why)
     plot(summary, len(rows), args.out / "demo.png")
-    (args.out / "results.json").write_text(json.dumps({"model": args.model, "n_questions": len(rows),
-                                                       "summary": summary}, indent=1), encoding="utf-8")
+    save_results(args.out / "results.json", args.model, rows, results, summary)
     print(f"results: {args.out / 'results.json'}   total time {time.time() - t0:.0f}s")
+
+
+def save_results(path: Path, model_name: str, rows, results, summary):
+    """The summary, and per question and rotation the answer of each model (for plots of single questions)."""
+    questions = [{"id": r["id"], "task": r["task"],
+                  "rotations": [{"gold": results["Base"][i][j]["gold"],
+                                 **{name: {"pred": results[name][i][j]["pred"], "correct": results[name][i][j]["correct"],
+                                           "prob": round(max(results[name][i][j]["probs"]), 3)} for name in results}}
+                                for j in range(N_OPTIONS)]} for i, r in enumerate(rows)]
+    path.write_text(json.dumps({"model": model_name, "n_questions": len(rows),
+                                "summary": summary, "questions": questions}, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
