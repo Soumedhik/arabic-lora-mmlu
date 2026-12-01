@@ -1,4 +1,10 @@
-"""Answer parsing and the result files shared by the evaluation and analysis scripts."""
+"""Answer parsing and the result files shared by the evaluation and analysis scripts.
+
+Every evaluation writes one folder per setting, e.g. outputs/logprob/baseline/arabicmmlu_0shot/, with
+  <model>.jsonl          one record per question: id, task, gold, pred, correct, ...
+  <model>_summary.json   accuracy, answer-letter counts, accuracy per task and group
+All tables and figures are computed from these files, so no analysis needs a GPU.
+"""
 import csv
 import json
 import re
@@ -12,15 +18,13 @@ OUTPUTS = Path(__file__).resolve().parent.parent / "outputs"
 
 
 def unpack_outputs() -> None:
-    """The per-question .jsonl files are kept in outputs/raw_outputs.zip. Extract any that are missing."""
-    archive = OUTPUTS / "raw_outputs.zip"
-    if not archive.exists():
-        return
-    with zipfile.ZipFile(archive) as z:
-        missing = [name for name in z.namelist() if not (OUTPUTS / name).exists()]
-        if missing:
-            print(f"Unzipping {len(missing)} files from {archive}", flush=True)
-            z.extractall(OUTPUTS, members=missing)
+    """The per-question .jsonl files are kept in outputs/raw_outputs*.zip. Extract any that are missing."""
+    for archive in sorted(OUTPUTS.glob("raw_outputs*.zip")):
+        with zipfile.ZipFile(archive) as z:
+            missing = [name for name in z.namelist() if not (OUTPUTS / name).exists()]
+            if missing:
+                print(f"Unzipping {len(missing)} files from {archive}", flush=True)
+                z.extractall(OUTPUTS, members=missing)
 
 
 def parse_letter(text: str, n_options: int) -> str | None:
@@ -38,7 +42,7 @@ def parse_letter(text: str, n_options: int) -> str | None:
 
 
 def make_records(rows: list[dict], outputs) -> list[dict]:
-    """One record per question from the vLLM outputs. Unparsed answers count as wrong."""
+    """One record per question from the vLLM generations (logprob.py has its own). Unparsed answers count as wrong."""
     records = []
     for r, out in zip(rows, outputs):
         text = out.outputs[0].text

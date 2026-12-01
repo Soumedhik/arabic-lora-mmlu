@@ -1,4 +1,4 @@
-"""Position-debiased (circular) 0-shot evaluation.
+"""Position-debiased (circular) 0-shot evaluation with generation (report table tab:circular, via debiased_report.py).
 
 Each question is asked once per cyclic rotation of its options, so the gold answer appears at
 every letter exactly once and answer-position bias cannot change the score.
@@ -16,18 +16,13 @@ from pathlib import Path
 
 from data import LOADERS
 from models import CONDITIONS, MODELS, load_llm
-from prompts import LETTERS, encode
+from prompts import LETTERS, encode, rotate
 from results import make_records, unpack_outputs, write_results
 
-CKPT_DIR = Path(os.environ.get("CKPT_DIR", f"/l/users/{os.environ.get('USER')}/checkpoints/dllora"))
+STORE = Path(os.environ.get("STORE", f"/nfs-stor/{os.environ.get('USER')}/arabic-lora"))
+CKPT_DIR = Path(os.environ.get("CKPT_DIR", STORE / "checkpoints" / "dllora"))
 OUT_DIR = Path(__file__).resolve().parent.parent / "outputs" / "debiased"
 ALL_CONDITIONS = [run for runs in CONDITIONS.values() for run in runs]
-
-
-def rotate(row: dict, j: int) -> dict:
-    """Shift the options left by j (option j becomes A) and move the gold letter with its option."""
-    gold = (LETTERS.index(row["gold"]) - j) % len(row["options"])
-    return {**row, "options": row["options"][j:] + row["options"][:j], "gold": LETTERS[gold]}
 
 
 def parse_args():

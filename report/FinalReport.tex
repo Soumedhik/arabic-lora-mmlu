@@ -1,0 +1,395 @@
+\documentclass{article}
+\usepackage{hyphenat}
+\usepackage[main,final]{neurips_2026}
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+\usepackage{amsmath}        % equations
+\usepackage{graphicx}       % figures
+\usepackage{multirow}       % table cells spanning rows
+\usepackage{tabularx}       % task breakdown table
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black}
+
+\title{Can LoRA Close the Arabic-English Gap?\\
+What Instruction and Multiple-Choice Tuning Change}
+
+\author{
+Soumedhik Bharati \quad Dang Quy Nguyen\\
+  Mohamed bin Zayed University of Artificial Intelligence \\
+  AI7102: Introduction to Deep Learning
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Small open-weight language models offer an affordable way to build Arabic applications, but their scores on ArabicMMLU often fall below those on English MMLU. We wanted to see whether this gap could be narrowed without retraining the entire model. We evaluated five instruction-tuned models (1.5B--9B parameters) and found baseline gaps of 8.0--14.2 percentage points. We then trained 60 LoRA adapters in an instruction-tuning study using CIDAR and its English counterpart, AlpaGasus. Contrary to our expectations, CIDAR lowered zero-shot ArabicMMLU accuracy in all five models by 0.9--4.7 points. Changing the training settings did not consistently help. Looking more closely at the predictions, we found that several models relied heavily on particular answer letters. Accuracy still declined when we rotated the options to balance correct-answer positions. We therefore tried training on 14.6K Arabic multiple-choice questions, which improved circular accuracy by 1.0--6.9 points across the five models. For Llama-3.1-8B, random answer labels reduced accuracy to chance, whereas English multiple-choice questions also improved Arabic scores. Our results suggest that matching the training task to the evaluation task can be more useful than general Arabic instruction tuning alone.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Arabic speakers could benefit from language models that run on affordable hardware, particularly in education. Yet small open-weight models often score lower on Arabic benchmarks than on English ones. Arabic has a rich morphological structure~\citep{habash2010introduction}, receives limited representation in pretraining~\citep{grattafiori2024llama}, and is often split into more tokens than English~\citep{rust2021good,petrov2023language}. Rather than train a new model, we wanted to find out how much could be achieved with a small amount of additional Arabic data. Low-Rank Adaptation (LoRA)~\citep{hu2021loralowrankadaptationlarge} makes this possible on a single GPU.
+
+Our starting point was to compare five models on ArabicMMLU~\citep{koto2024arabicmmlu} and MMLU~\citep{hendrycks2020measuring}. We expected Arabic instruction tuning on CIDAR~\citep{alyafeai-etal-2024-cidar} to improve Arabic scores and used AlpaGasus~\citep{chen2024alpagasus} as an English control. Instead, all five models performed worse in Arabic after CIDAR tuning. This led us to look at how the models chose their answers and whether training on multiple-choice questions (MCQs) would help. Our contributions are:
+\begin{itemize}
+\item \textbf{Instruction tuning study.} We compare five models and 60 adapters, varying LoRA rank, scaling, and training-data size.
+\item \textbf{Understanding the failure.} We examine answer-position sensitivity, tokenizer fertility, and performance by subject.
+\item \textbf{An alternative training approach.} Arabic MCQ training improves all five models. Controls on Llama show that correct labels matter and that gains can transfer from English data.
+\item \textbf{Reproducibility.} We provide code, per-question predictions, and adapters.
+\end{itemize}
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Arabic LLMs and benchmarks.}
+Jais~\citep{sengupta2023jais}, AceGPT~\citep{huang2024acegpt}, and Okapi~\citep{lai2023okapi} improve Arabic or multilingual capabilities through pretraining or adaptation. ArabicMMLU~\citep{koto2024arabicmmlu} collects native Arabic exam questions, unlike MMLU~\citep{hendrycks2020measuring}; CIDAR~\citep{alyafeai-etal-2024-cidar} culturally adapts AlpaGasus instructions. We study adaptation of existing small models rather than pretraining new ones.
+
+\paragraph{Instruction tuning and PEFT.}
+Instruction tuning uses instruction-response pairs~\citep{wei2022flan,ouyang2022instructgpt}. Alpaca and AlpaGasus explore synthetic and selected instruction data~\citep{taori2023alpaca,chen2024alpagasus}; LIMA proposes the superficial alignment hypothesis~\citep{zhou2023lima}: pretraining supplies knowledge, while instruction tuning primarily shapes its expression. Cross-lingual instruction transfer has also been observed~\citep{chen2024monolingual,shaham2024pinch}. Parameter-efficient alternatives include adapters, prefix and prompt tuning~\citep{houlsby2019adapters,li2021prefix,lester2021prompt,aghajanyan2021intrinsic}, LoRA, QLoRA, and DoRA~\citep{hu2021loralowrankadaptationlarge,dettmers2023qlora,liu2024dora}. Fine-tuning can induce forgetting~\citep{kirkpatrick2017ewc,luo2023forgetting}; LoRA may learn less but also forget less than full fine-tuning~\citep{biderman2024loralearnsless}. We examine these effects on Arabic MCQ performance.
+
+\paragraph{Tokenization and evaluation.}
+Subword tokenization affects multilingual representation efficiency~\citep{sennrich2016bpe,rust2021tokenizer,petrov2023unfairness,ahia2023cost}. MCQ models are sensitive to option order and identifiers~\citep{pezeshkpour2024order,zheng2024mcq}. We measure fertility and adapt CircularEval~\citep{liu2024mmbench} to assess performance under balanced answer positions.
+
+\section{Method}
+\label{sec:method}
+
+
+
+\subsection{Multiple-choice evaluation}
+\label{sec:eval}
+Each test item has a question $q$, an optional context $c$, and $K$ options $o_1,\dots,o_K$ with letters $\ell_1,\dots,\ell_K \in \{\mathrm{A},\dots,\mathrm{E}\}$. Exactly one option is correct, with gold letter $g$. We write the item in a chat prompt $x$ in the language of the benchmark and ask for the letter only. In the $k$-shot setting we add $k$ solved examples of the same subject as earlier chat turns~\citep{brown2020gpt3}. We use two ways to read the answer.
+
+\textbf{Generation.} The model $f_\theta$ generates up to 16 tokens with greedy decoding, and a parser $\pi$ returns the first standalone option letter, or \emph{none}, which counts as wrong. The accuracy on $N$ items is
+\begin{equation}
+\mathrm{Acc} = \frac{1}{N}\sum_{i=1}^{N} \mathbb{I}\big[\pi\big(f_\theta(x_i)\big) = g_i\big].
+\label{eq:acc}
+\end{equation}
+\textbf{Log-probability.} As in the ArabicMMLU paper, we take the option letter with the highest next-token probability, $\hat{y} = \arg\max_{k \le K} \log p_\theta(\ell_k \mid x)$, where the probability of a letter is summed over its token variants (\texttt{A}, \texttt{\textvisiblespace A}, \dots). This needs no parsing. We use generation for the CIDAR study and log-probabilities for the MCQ runs. The Arabic-English gap of a model is $\Delta = \mathrm{Acc}_{\text{MMLU}} - \mathrm{Acc}_{\text{ArabicMMLU}}$ in the same shot setting.
+We refer to $\Delta$ as the Arabic-English benchmark performance 
+gap. Since MMLU and ArabicMMLU differ in question content, subject 
+distribution, difficulty, and answer-option counts, this gap 
+does not directly measure differences in language proficiency.
+\subsection{Low-Rank Adaptation and training objective}
+\label{sec:lora}
+LoRA~\citep{hu2021loralowrankadaptationlarge} keeps a pretrained matrix $W_0 \in \mathbb{R}^{d \times k}$ frozen and learns $\Delta W = BA$ with $B \in \mathbb{R}^{d \times r}$, $A \in \mathbb{R}^{r \times k}$, and $r \ll \min(d,k)$. For an input $x$ the layer output is
+\begin{equation}
+h = W_0 x + \frac{\alpha}{r}\, B A\, x.
+\label{eq:lora}
+\end{equation}
+$A$ starts random and $B$ starts at zero, so training begins at the pretrained model. One adapted matrix adds $r(d+k)$ parameters instead of $dk$. We adapt the four attention projections $W_q$, $W_k$, $W_v$, $W_o$ of every layer, which gives 4.4M to 17.9M trainable parameters at $r=16$ (0.1\% to 0.3\% of each model). The ratio $\alpha/r$ controls the explicit scaling of the 
+low-rank update, while its magnitude also depends on the learned matrices $A$ and $B$. Each training example is a prompt $x$ and a response $y = (y_1,\dots,y_T)$ in the chat template of the model. We minimise the cross-entropy on the response tokens only,
+\begin{equation}
+\mathcal{L}(A,B) = -\frac{1}{T}\sum_{t=1}^{T} \log p_{\theta_0 + \Delta\theta}\big(y_t \mid x, y_{<t}\big),
+\label{eq:loss}
+\end{equation}
+where $\theta_0$ are the frozen weights and $\Delta\theta$ the LoRA updates, because we want the model to learn to produce answers, not to predict questions.
+
+\subsection{Training data and controls}
+\label{sec:data}
+\textbf{CIDAR and the English control.} CIDAR~\citep{alyafeai-etal-2024-cidar} has 10,000 Arabic instruction-response pairs. A drop after CIDAR could come from the language of the data or from tuning on any small instruction set, so we also train on AlpaGasus~\citep{chen2024alpagasus}, the English source of CIDAR, which is close in size, style, and topics.
+
+\textbf{Multiple-choice (MCQ) data.} CIDAR teaches free-form responses, while the benchmark needs one letter. The MCQ data are the Arabic translation of MMLU (\texttt{alexandrainst/m\_mmlu}; train, validation, and test files). After removing items with an empty or repeated option, 14,599 four-option questions remain. Each is written in the ArabicMMLU prompt, the options are shuffled with a fixed seed (each letter is correct for 24.5\% to 25.5\% of the questions), and the response is the gold letter. No training question equals an ArabicMMLU test question, and a near-duplicate check (word 4-gram Jaccard $\geq 0.5$) flags one generic question stem among 14,455 test questions and none of the 537 Arabic EXAMS questions. Two controls test what drives the gain: \textbf{random answers} (same prompts and letter balance, but a random letter, so the response carries no information) and \textbf{English questions} (the 14,312 English originals in the MMLU prompt, tested on the Arabic benchmark).
+
+\subsection{Circular evaluation}
+\label{sec:circular}
+A model may prefer one letter regardless of content. Ordinary accuracy does not reveal how sensitive its answer is to option order. We therefore ask each question $K$ times. In rotation $j \in \{0,\dots,K-1\}$ the options shift cyclically by $j$ places, and the gold letter moves with its option, so every option appears at every letter. With $c_{ij} \in \{0,1\}$ the correctness of item $i$ in rotation $j$, we report
+\begin{equation}
+\mathrm{Acc}_{\text{circ}} = \frac{1}{N}\sum_{i=1}^{N} \frac{1}{K_i}\sum_{j=0}^{K_i-1} c_{ij},
+\qquad
+\mathrm{Acc}_{\text{all}} = \frac{1}{N}\sum_{i=1}^{N} \prod_{j=0}^{K_i-1} c_{ij}.
+\label{eq:circ}
+\end{equation}
+Always selecting the same valid letter yields $1/K_i$ accuracy on question $i$. Rotation balances correct-answer positions but does not eliminate intrinsic selection bias. $\mathrm{Acc}_{\text{all}}$ is the strict CircularEval score of MMBench~\citep{liu2024mmbench}. We also report the share of questions for which the model gives the \emph{same letter in every rotation}, which is near zero for a model that follows the content.
+
+\section{Experiments and Results}
+\label{sec:experiments}
+
+\subsection{Experimental setup}
+\label{sec:setup}
+
+\paragraph{Datasets and metrics.}
+ArabicMMLU~\citep{koto2024arabicmmlu} has 14,575 questions in 40 subjects. Its dev split (three questions per subject) gives the few-shot examples, and we test on the other 14,455 questions with two to five options (random guessing: 29.4\%; gold answer is A for 31.2\%). English MMLU~\citep{hendrycks2020measuring} has 14,042 four-option test questions in 57 subjects. As a second Arabic test set we use the 537 questions of Arabic EXAMS (\texttt{OALL/Arabic\_EXAMS}), native school exams that no run trains on. CIDAR has 9,967 unique pairs after removing duplicates, and AlpaGasus has 9,229. The MCQ runs train on translated MMLU, so English MMLU is contaminated for them and we do not interpret it. With about 14,000 questions, the standard error of a single accuracy is about 0.4 percentage points. For paired zero- and three-shot accuracy comparisons, we report the McNemar z statistic; the stated p-values are nominal and are not adjusted for multiple comparisons. For circular accuracy, we compute a normal-approximation 95\% interval from the per-question differences between each model and its baseline, counting each question once after averaging across its rotations. These intervals reflect variation across test questions, not variation across training seeds.
+
+\paragraph{Models, training, and compute.}
+We use the instruction-tuned Llama-3.1-8B~\citep{grattafiori2024llama}, Mistral-7B-v0.3~\citep{jiang2023mistral7b}, Gemma-2-9B~\citep{team2024gemma}, and Qwen2.5-7B and 1.5B~\citep{hui2024qwen2} (Appendix~\ref{app:models}).
+We train with AdamW~\citep{loshchilov2019adamw}, learning rate $2\times10^{-4}$ with cosine decay and 20 warm-up steps, effective batch size 16, 2 epochs, maximum length 1,024 tokens, LoRA dropout 0.05, and bfloat16. The main setting is $r=16$, $\alpha=32$ with seeds 42, 43, and 44. Ablations (seed 42) change one factor: $r \in \{4,8,16,64\}$ with $\alpha=2r$, $\alpha \in \{16,32,64\}$, and subsets of 1,000, 2,500, and 5,000 pairs. The instruction study includes three main CIDAR seeds, eight additional ablations, and one AlpaGasus control per model (60 adapters total). MCQ runs use the main setting; Mistral diverged at $2\times10^{-4}$ (loss stayed at $\ln 2$, 98\% answers A), so we report it at $10^{-4}$ and $5\times10^{-5}$. Only Llama has three MCQ seeds. We use PyTorch~\citep{paszke2019pytorch}, Transformers~\citep{wolf2020transformers}, PEFT~\citep{mangrulkar2022peft}, TRL~\citep{vonwerra2020trl}, and vLLM~\citep{kwon2023vllm} for generation. The 60 adapters trained on one RTX 5000 Ada GPU (2 to 76 minutes each); the MCQ runs and repeated baselines ran on A100 GPUs (1 to 3 hours per adapter). Log-probability scoring reproduces the generation baselines within 0.6 points for all five models. MCQ results are circular accuracies with 95\% intervals paired over questions.
+
+\subsection{The baseline Arabic-English gap}
+\label{sec:baseline}
+
+\begin{table}[t]
+\centering
+\caption{Accuracy (\%) on ArabicMMLU and MMLU. CIDAR is the mean $\pm$ standard deviation over three seeds. Gap is MMLU minus ArabicMMLU in the same shot setting. Bold: best ArabicMMLU result of each model.}
+\label{tab:main}
+\footnotesize\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{llcccccc}
+\toprule
+ & & \multicolumn{2}{c}{ArabicMMLU} & \multicolumn{2}{c}{MMLU} & \multicolumn{2}{c}{Gap} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+Model & Training data & 0-shot & 3-shot & 0-shot & 3-shot & 0-shot & 3-shot \\
+\midrule
+\multirow{3}{*}{Llama-3.1-8B} & None (base) & 53.0 & \textbf{59.0} & 63.8 & 68.0 & 10.8 & 9.0 \\
+ & CIDAR & 50.5\,{\scriptsize$\pm$0.4} & 58.2\,{\scriptsize$\pm$0.2} & 63.3\,{\scriptsize$\pm$0.7} & 68.0\,{\scriptsize$\pm$0.4} & 12.8 & 9.8 \\
+ & AlpaGasus & \textbf{54.2} & 56.9 & 64.1 & 66.4 & 9.8 & 9.6 \\
+\midrule
+\multirow{3}{*}{Mistral-7B} & None (base) & \textbf{41.6} & \textbf{45.3} & 55.8 & 60.0 & 14.2 & 14.7 \\
+ & CIDAR & 36.9\,{\scriptsize$\pm$0.9} & 42.5\,{\scriptsize$\pm$0.4} & 50.9\,{\scriptsize$\pm$2.5} & 58.3\,{\scriptsize$\pm$0.4} & 14.0 & 15.8 \\
+ & AlpaGasus & 41.4 & 41.8 & 52.8 & 56.7 & 11.4 & 15.0 \\
+\midrule
+\multirow{3}{*}{Gemma-2-9B} & None (base) & \textbf{62.1} & \textbf{64.5} & 71.5 & 72.3 & 9.4 & 7.9 \\
+ & CIDAR & 60.6\,{\scriptsize$\pm$0.1} & 63.9\,{\scriptsize$\pm$0.1} & 71.1\,{\scriptsize$\pm$0.3} & 71.9\,{\scriptsize$\pm$0.1} & 10.6 & 8.0 \\
+ & AlpaGasus & 59.5 & 63.1 & 68.6 & 70.0 & 9.1 & 6.9 \\
+\midrule
+\multirow{3}{*}{Qwen2.5-7B} & None (base) & 62.1 & 63.6 & 70.6 & 72.2 & 8.5 & 8.6 \\
+ & CIDAR & 61.1\,{\scriptsize$\pm$0.3} & 64.1\,{\scriptsize$\pm$0.2} & 70.4\,{\scriptsize$\pm$0.2} & 72.3\,{\scriptsize$\pm$0.1} & 9.3 & 8.2 \\
+ & AlpaGasus & \textbf{62.2} & \textbf{64.6} & 69.3 & 71.9 & 7.1 & 7.3 \\
+\midrule
+\multirow{3}{*}{Qwen2.5-1.5B} & None (base) & \textbf{50.3} & \textbf{50.4} & 58.3 & 58.8 & 8.0 & 8.4 \\
+ & CIDAR & 48.4\,{\scriptsize$\pm$0.6} & 49.5\,{\scriptsize$\pm$0.5} & 57.9\,{\scriptsize$\pm$0.1} & 59.1\,{\scriptsize$\pm$0.1} & 9.6 & 9.6 \\
+ & AlpaGasus & 49.6 & 50.2 & 57.4 & 58.4 & 7.8 & 8.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+We first established how large the benchmark gap was before any fine-tuning. All five models scored 8.0--14.2 points lower on ArabicMMLU in the zero-shot setting, and 7.9--14.7 points lower with three examples (Table~\ref{tab:main}). Gemma-2-9B and Qwen2.5-7B performed best, while Mistral-7B performed worst. An early clue came from Llama: three examples improved its Arabic score by 6.0 points and reduced its tendency to answer A from 56.6\% to 35.0\%, closer to the gold rate of 31.2\%. This suggested that the way a model selects an answer may be part of the problem.
+
+\subsection{Effect of LoRA fine-tuning on CIDAR}
+\label{sec:cidar}
+We expected CIDAR to improve Arabic accuracy, but Table~\ref{tab:main} shows the opposite for every model. The zero-shot losses are 2.5, 4.7, 1.6, 0.9, and 1.9 points for Llama, Mistral, Gemma, Qwen-7B, and Qwen-1.5B, respectively. Across three seeds, the standard deviation is at most 0.9 points, and paired McNemar tests give nominal $p<0.05$ for each model-seed comparison (without multiple-comparison adjustment). With three examples, losses are smaller (0.6--2.7 points), and Qwen-7B gains 0.5 points. English scores remain within 0.6 points of the base models except for Mistral ($-4.8$), widening the zero-shot gap for four models. Llama's training loss falls from 1.84 to 1.40, so learning the CIDAR task does not necessarily help on ArabicMMLU.
+
+Was the problem specific to Arabic data, or would any instruction tuning have the same effect? AlpaGasus improves Llama by 1.3 points ($p<0.001$), leaves Mistral and Qwen-7B nearly unchanged, and hurts Arabic scores less than CIDAR for four models. Gemma is the exception ($-2.7$ in Arabic and $-3.0$ in English). The two datasets are not perfectly matched, so their different effects do not isolate language as the cause.
+
+\paragraph{Ablations.}
+Before changing the training task, we checked whether different LoRA settings could recover accuracy. Across 45 plotted configurations, including reference settings, none gives a consistent practical gain (Appendix~\ref{app:ablation}). Increasing rank from 4 to 64 reduces Llama's loss from 7.8 to 1.1 points but increases Mistral's from 1.5 to 6.9. Raising $\alpha$ from 16 to 64 increases Mistral's loss from 2.8 to 9.5 points. Data size shows no clear trend, and lower learning rates do not recover Llama's accuracy (Appendix~\ref{app:lr}). These single-seed ablations cannot rule out better settings, but motivated us to look beyond hyperparameters.
+
+\subsection{Why does accuracy drop? Position bias and circular evaluation}
+\label{sec:bias}
+
+\begin{table}[t]
+\centering
+\caption{Zero-shot ArabicMMLU with circular evaluation (Eq.~\ref{eq:circ}). A\%: share of answers that are A in the original order (gold: 31.2\%). Circ.: circular accuracy. All: correct in every rotation. CIDAR: mean of three seeds.}
+\label{tab:circular}
+\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccccccc}
+\toprule
+ & \multicolumn{3}{c}{Base model} & \multicolumn{3}{c}{CIDAR} & \multicolumn{3}{c}{AlpaGasus} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}
+Model & A\% & Circ. & All & A\% & Circ. & All & A\% & Circ. & All \\
+\midrule
+Llama-3.1-8B & 56.6 & 52.0 & 31.3 & 63.4 & 49.1 & 25.8 & 47.9 & 52.9 & 34.3 \\
+Mistral-7B & 56.1 & 38.8 & 17.0 & 79.0 & 33.7 & 6.4 & 49.0 & 38.7 & 17.8 \\
+Gemma-2-9B & 34.5 & 61.0 & 45.3 & 44.7 & 59.3 & 39.4 & 40.1 & 57.9 & 38.8 \\
+Qwen2.5-7B & 33.0 & 61.2 & 45.5 & 31.8 & 60.5 & 42.0 & 30.8 & 61.5 & 47.0 \\
+Qwen2.5-1.5B & 33.4 & 49.0 & 29.3 & 20.0 & 47.2 & 23.4 & 37.1 & 48.2 & 29.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Looking at the predictions gave us another clue (Table~\ref{tab:circular} and Figure~\ref{fig:letters}). Llama and Mistral often choose A even before tuning. After CIDAR, Mistral chooses A for 79.0\% of questions, and Gemma's A frequency rises from 34.5\% to 44.7\%. Qwen-1.5B moves in the opposite direction (20.0\%). For Mistral, accuracy rises by 18.3 points when A is correct but falls by 15.1 points otherwise; Qwen-1.5B shows the reverse pattern ($-17.6$ and $+5.2$).
+
+Would the loss remain if the correct answer appeared equally often in every position? Circular evaluation shows that it does: CIDAR lowers circular accuracy by 2.9, 5.1, 1.7, 0.7, and 1.8 points across the five models, with strict all-rotation scores falling by 3.5--10.6 points. Balancing positions removes the advantage of the original answer distribution, but the model can still be biased. We therefore cannot tell whether knowledge has been lost or whether answer selection has become worse. English circular accuracy changes by at most 0.7 points except for Mistral; Llama's AlpaGasus gains remain ($+0.9$ circular, $+3.0$ all-rotation).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.8\linewidth]{figures/fig_letters.pdf}
+\caption{Distribution of the answer letters in zero-shot ArabicMMLU (original order, log-probability scoring): gold answers, base model, and fine-tuned models. Llama and Mistral answer A far more often than the gold rate, at the expense of B, C, and D; MCQ training brings the distribution closer to the gold distribution. Mistral MCQ is the $10^{-4}$ run. Letter E is gold for 1\% of the questions.}
+\label{fig:letters}
+\end{figure}
+
+\paragraph{Qualitative example.}
+Among 10,119 four-option questions, Llama selects the same letter in all four rotations for 17.4\% before tuning, 27.9\% after CIDAR, and 1.0\% after MCQ training (seed 42). For instance, on a geography question about cold sea currents, the base and CIDAR models always select A, while the MCQ model follows the correct answer, Labrador, in every rotation (25\% versus 100\% circular accuracy). Table~\ref{tab:qual} gives the full example, selected from a seeded shuffle of the 216 questions (2\%) showing this base-to-MCQ change. It illustrates the behaviour rather than representing a typical question.
+
+\subsection{Training on multiple-choice questions}
+\label{sec:mcq-results}
+
+\begin{table}[t]
+\centering
+\caption{LoRA on 14.6k Arabic multiple-choice questions (MCQ). Circular ArabicMMLU accuracy (\%) of the base and the fine-tuned model, the change with its 95\% interval over questions, the change in circular accuracy on Arabic EXAMS (537 questions), the change in three-shot ArabicMMLU accuracy, and the share of A answers (zero-shot, original order; gold: 31.2\%). Llama is the mean of three seeds (change $\pm$ standard deviation), and Mistral is the mean of its two learning rates (change $\pm$ 95\% interval).}
+\label{tab:mcq}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccc}
+\toprule
+Model & Base & MCQ & Change & EXAMS & 3-shot & A\% \\
+\midrule
+Mistral-7B (2 learning rates) & 39.3 & 46.3 & $+6.9 \pm 0.6$ & $+2.5 \pm 2.6$ & $+1.6$ & 57$\to$28 \\
+Llama-3.1-8B (3 seeds) & 52.2 & 56.8 & $+4.5 \pm 0.4$ & $+2.6$ & $-0.9$ & 55$\to$31 \\
+Qwen2.5-1.5B & 49.0 & 51.4 & $+2.4 \pm 0.5$ & $+1.5 \pm 2.7$ & $+1.7$ & 33$\to$29 \\
+Qwen2.5-7B & 61.3 & 62.8 & $+1.5 \pm 0.5$ & $+2.3 \pm 2.4$ & $+0.7$ & 33$\to$31 \\
+Gemma-2-9B & 61.2 & 62.2 & $+1.0 \pm 0.5$ & $-0.2 \pm 2.4$ & $+0.2$ & 35$\to$30 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Main result.}
+The answer-letter patterns made us wonder whether general instruction data were teaching a different task from the one we were evaluating. We therefore trained on questions with the same multiple-choice structure as the benchmark. This time all five models improved (Table~\ref{tab:mcq}), by 1.0--6.9 points in circular accuracy. Each reported per-run paired interval excludes zero (Appendix~\ref{app:mcq}), although these intervals do not measure training-seed variability. Mistral and Llama, which initially favoured A most strongly, gained the most. Llama improved by 4.3, 5.0, and 4.3 points across three seeds, and improved 28--31 of the 31 tasks with at least 100 questions. Mistral gained 6.9 and 7.0 points at its two stable learning rates. Four models also improved on the independent Arabic EXAMS dataset, though none of these gains individually excludes zero with only 537 questions.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/fig_mcq_controls.pdf}
+\caption{Llama-3.1-8B, circular ArabicMMLU accuracy for each kind of training data. Random answer letters reduce accuracy to chance, while Arabic and English questions both improve it. MCQ Arabic is the mean of three seeds; the dashed line is chance.}
+\label{fig:mcq-controls}
+\end{figure}
+
+\paragraph{Controls.}
+We next asked whether the models simply needed practice producing answer letters. For Llama, keeping the same questions but assigning random letters reduced circular accuracy to 29.8\% ($-22.4$ points; chance is 29.4\%) and EXAMS accuracy to 25.3\%. Balanced letters alone were not enough, although random labels may also damage existing capabilities. We then tried English questions: ArabicMMLU and EXAMS improved by 5.6 points each (paired intervals $\pm 0.5$ and $\pm 2.3$), compared with the 4.5-point ArabicMMLU gain from Arabic MCQs. This suggests that the benefit can transfer from English, but the single seed and slightly different dataset sizes limit the comparison. For Llama, one, two, and four epochs give gains of 5.4, 4.3, and 2.0 points (seed 42); we use two epochs for all models.
+
+\paragraph{What changed after MCQ training?}
+Llama and Mistral's A-answer frequencies fall from 55\% and 57\% to 31\% and 28\%, respectively (Figure~\ref{fig:letters}). Three-shot gains are much smaller ($-0.9$ to $+1.7$ points). Llama's fine-tuned zero-shot score (57.0\%) is still below its base three-shot score (59.2\%), suggesting that training partly encourages behaviour already prompted by examples. However, Qwen-1.5B starts with an A frequency close to the gold rate and still gains 2.4 circular points and 1.7 three-shot points (Appendix~\ref{app:mcq}). Changes in overall letter frequencies alone cannot explain all gains.
+
+\subsection{Tokenizer fertility, subjects, and discussion}
+\label{sec:discussion}
+
+\paragraph{Tokenization.}
+We also wanted to understand whether Arabic is harder for these models to represent. Arabic requires 2.2--2.4 times as many tokens per word as English for four models, and 4.0 times for Mistral, which has the smallest vocabulary and lowest ArabicMMLU score (Appendix~\ref{app:models}). However, the two Qwen models share a tokenizer and differ by 11.8 accuracy points. Tokenization alone cannot explain this difference, and the benchmarks contain different questions.
+
+\paragraph{Which subjects suffer most?}
+CIDAR lowers accuracy in every subject group for all five models (Appendix~\ref{app:subjects}). Surprisingly, Language is the hardest-hit group for three models, including Mistral ($-12.0$ points). Across models, general Arabic, middle-school Arabic, and grammar decline by 7.1, 5.9, and 5.5 points. Only five of 40 subjects improve on average, with professional law gaining 8.3 points. Learning general Arabic instructions therefore does not guarantee better scores on specialized Arabic tasks. These scores alone cannot separate knowledge from answer-selection effects.
+
+\paragraph{What did we learn?}
+Of the three factors we set out to study, answer selection has the strongest direct experimental evidence. Our results are consistent with the superficial alignment hypothesis~\citep{zhou2023lima}: tuning may help a model express what it already knows. However, we cannot establish whether MCQ training adds knowledge or improves access to it, nor whether CIDAR causes forgetting. The roles of tokenization and domain knowledge remain open.
+
+\section{Conclusion}
+\label{sec:conclusion}
+We began by asking whether a small Arabic instruction dataset could help close the benchmark gap. CIDAR instead lowered zero-shot ArabicMMLU accuracy for all five models, even under balanced answer positions. This failure led us to examine how models select answers and to try multiple-choice training, which improved circular accuracy by 1.0--6.9 points. Llama's controls show that informative answer labels matter and that English training can also help. We cannot yet tell whether these gains reflect knowledge transfer or better answer selection, and English MMLU overlaps with MCQ training, preventing a clean measurement of the new gap. Our main lesson is to consider the training task as well as the training language, and to check whether gains survive changes in option order. Future work should compare response formats on matched questions, use parallel bilingual benchmarks, and explore other LoRA target modules.
+
+\paragraph{Limitations.}
+The benchmarks differ in content and difficulty, and CIDAR and MCQ data differ in content, format, and size. We evaluate letter-answer tasks rather than open-ended alignment, adapt only attention projections, and use single seeds for most ablations and MCQ runs. Arabic EXAMS is small, and we lack an unshuffled MCQ control. A100 verification covers the five baselines and Llama and Qwen-7B instruction adapters (within 0.6 points), not every run. Saved per-question outputs permit recomputation without a GPU.
+
+\section*{Team Contributions}
+\vspace{-4pt}
+{\small
+\noindent\begin{tabularx}{\linewidth}{lX}
+\toprule
+Member & Contributions \\
+\midrule
+Soumedhik Bharati (200010252) & Baseline evaluation; LoRA fine-tuning of the main model; rank and scaling factor ablations; tokenizer fertility analysis. \\
+Dang Quy Nguyen (200010196) & Baseline evaluation; subject-level error analysis; multiple-choice (MCQ) fine-tuning; the Arabic EXAMS evaluation and reproducibility. \\
+Both members & English control and circular evaluation; interpretation of the results; writing of the report; preparation of the video. \\
+\bottomrule
+\end{tabularx}}
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\appendix
+\section{Appendix}
+
+\subsection{Models and tokenizer fertility}
+\label{app:models}
+Tokenizer fertility is the average number of tokens per word~\citep{rust2021tokenizer}. For a benchmark $D$ and a tokenizer, $F(D) = \sum_{s \in D} |\mathrm{tok}(s)| \,/\, \sum_{s \in D} |\mathrm{words}(s)|$, where $s$ is the context, question, and options of one item and words are split by whitespace. The ratio $F(\text{ArabicMMLU}) / F(\text{MMLU})$ in Table~\ref{tab:models} is only an estimate because the two benchmarks are not translations.
+
+\begin{table}[h]
+\centering
+\caption{The five models. LoRA parameters are for $r=16$ on the four attention projections. Fertility is the number of tokens per whitespace word on the test questions.}
+\label{tab:models}
+\small
+\begin{tabular}{lrrrrccc}
+\toprule
+ & & & & & \multicolumn{3}{c}{Tokens per word} \\
+\cmidrule(lr){6-8}
+Model & Params & Layers & Vocab. & LoRA params & Arabic & English & Ratio \\
+\midrule
+Llama-3.1-8B-Instruct & 8.0B & 32 & 128K & 13.6M & 2.76 & 1.25 & 2.2$\times$ \\
+Mistral-7B-Instruct-v0.3 & 7.2B & 32 & 33K & 13.6M & \textbf{5.62} & 1.41 & \textbf{4.0}$\times$ \\
+Gemma-2-9B-it & 9.2B & 42 & 256K & 17.9M & 2.72 & 1.26 & 2.2$\times$ \\
+Qwen2.5-7B-Instruct & 7.6B & 28 & 152K & 10.1M & 3.09 & 1.28 & 2.4$\times$ \\
+Qwen2.5-1.5B-Instruct & 1.5B & 28 & 152K & 4.4M & 3.09 & 1.28 & 2.4$\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Mistral's training loss is much lower than Llama's (1.13 to 0.68, against 1.84 to 1.40) which may partly reflect tokenizer fragmentation; per-token losses are not directly comparable across tokenizers.
+
+\subsection{Ablations: rank, scaling factor, and training set size}
+\label{app:ablation}
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_main.pdf}
+\caption{Zero-shot accuracy before and after LoRA on CIDAR (error bars: standard deviation over three seeds). CIDAR lowers Arabic accuracy for all five models, while English changes little except for Mistral.}
+\label{fig:main}
+\end{figure}
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_ablation.pdf}
+\caption{Change in zero-shot ArabicMMLU accuracy over the base model (dashed line) for each ablation, seed 42. No setting gives a clear gain.}
+\label{fig:ablation}
+\end{figure}
+Figure~\ref{fig:main} shows the zero-shot effect of CIDAR for the main setting, and Figure~\ref{fig:ablation} shows the 45 configurations including main reference settings. The \textbf{rank} affects the models in opposite ways: with $\alpha=2r$, Llama loses 7.8 points at $r=4$ and 1.1 at $r=64$, while Mistral loses 1.5 at $r=4$ and 6.9 at $r=64$. Raising $\alpha$ from 16 to 64 at $r=16$ increases the loss of Mistral from 2.8 to 9.5 points. The \textbf{training set size} shows no clear trend: Llama loses 4.7 and 5.2 points with 1,000 and 2,500 pairs, while Gemma and the two Qwen models stay within 0 to 2.4 points of their base accuracy for every setting, and only Qwen-7B with 1,000 pairs matches its base model ($+0.1$). With three shots, Qwen-7B gains up to 0.7 points and all other models still lose accuracy. These runs use one seed, so small differences may reflect training variability.
+
+\subsection{Learning rate of the CIDAR runs}
+\label{app:lr}
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.55\linewidth]{figures/fig_cidar_lr.pdf}
+\caption{Llama on CIDAR at three learning rates, all with 2 epochs (circular ArabicMMLU, 95\% interval over questions; the A share is from the zero-shot original order).}
+\label{fig:lr}
+\end{figure}
+Lowering the learning rate does not remove the drop (Figure~\ref{fig:lr}): the circular accuracy changes by $-3.1$ points at $2\times10^{-4}$, $-5.4$ at $10^{-4}$, and $-7.5$ at $2\times10^{-5}$, while the share of A answers rises from 64\% to 71\% and 78\% (log-probability scoring, 2 epochs, one run each). One epoch at $10^{-4}$ instead of two gives $-5.1$.
+
+\subsection{Subject-level error analysis}
+\label{app:subjects}
+\begin{table}[h]
+\centering
+\caption{Change in zero-shot ArabicMMLU accuracy (points) after CIDAR fine-tuning (mean of three seeds), by subject group and by gold answer. Question counts are in brackets.}
+\label{tab:groups}
+\small
+\begin{tabular}{lccccccc}
+\toprule
+ & Humanities & Language & Other & STEM & Social Sci. & Gold $=$ A & Gold $\neq$ A \\
+ & {\scriptsize(3,628)} & {\scriptsize(1,646)} & {\scriptsize(2,484)} & {\scriptsize(3,193)} & {\scriptsize(3,504)} & {\scriptsize(4,509)} & {\scriptsize(9,946)} \\
+\midrule
+Llama-3.1-8B & $-$2.0 & $-$3.2 & $-$2.6 & $-$1.5 & \textbf{$-$3.4} & +4.0 & $-$5.4 \\
+Mistral-7B & $-$3.2 & \textbf{$-$12.0} & $-$2.6 & $-$2.5 & $-$6.1 & +18.3 & $-$15.1 \\
+Gemma-2-9B & $-$0.8 & $-$2.2 & $-$0.7 & $-$1.8 & \textbf{$-$2.4} & +9.3 & $-$6.5 \\
+Qwen2.5-7B & $-$0.5 & \textbf{$-$2.5} & $-$0.6 & $-$0.7 & $-$1.1 & $-$1.9 & $-$0.5 \\
+Qwen2.5-1.5B & $-$1.6 & \textbf{$-$5.2} & $-$1.8 & $-$1.0 & $-$1.6 & $-$17.6 & +5.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+Table~\ref{tab:groups} shows that CIDAR lowers accuracy in every group for every model. Across the 40 subjects it improves the average accuracy of the five models in only 5. The largest losses are in Arabic Language (General) ($-$7.1), Management (University) ($-$7.0), Arabic Language (Middle School) ($-$5.9), and Arabic Language (Grammar) ($-$5.5). The only large gain is in Law (Professional), $+8.3$ points averaged over the five models. Mistral's third seed also gives 12.0\% unparsable answers, which explains its larger seed variance.
+
+\subsection{Qualitative circular evaluation example}
+\begin{table}[h]
+\centering
+\caption{One ArabicMMLU question (Geography, high school) in all four rotations, translated: ``One of the cold sea currents is the \dots\ current'', with options Equatorial Counter, East Australian, Mozambique, and Labrador (correct). Each cell is the answer of Llama-3.1-8B and its probability. $\checkmark$: correct.}
+\label{tab:qual}
+\small
+\begin{tabular}{ccccc}
+\toprule
+Rotation & Letter of the correct option & Base & CIDAR & MCQ \\
+\midrule
+0 & D & A (0.86) & A (0.74) & D (0.46) $\checkmark$ \\
+1 & C & A (0.58) & A (0.68) & C (0.57) $\checkmark$ \\
+2 & B & A (0.81) & A (0.63) & B (0.60) $\checkmark$ \\
+3 & A & A (0.90) $\checkmark$ & A (0.71) $\checkmark$ & A (0.51) $\checkmark$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Further MCQ results}
+\label{app:mcq}
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_mcq_gain.pdf}
+\caption{Change in circular ArabicMMLU accuracy after LoRA, relative to each base model (95\% interval over questions). Each dot is one run: Llama has three seeds and Mistral two learning rates. CIDAR and AlpaGasus appear only where we ran them with log-probability scoring.}
+\label{fig:mcq-gain}
+\end{figure}
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_mcq_bias.pdf}
+\caption{Gain from Arabic MCQ training against the share of A answers of the base model (left) and its circular accuracy (right). Llama and Mistral are the means over their runs. Neither factor alone explains the gain: Qwen-1.5B has an A frequency close to the gold rate and still gains $+2.4$ points.}
+\label{fig:mcq-bias}
+\end{figure}
+Figure~\ref{fig:mcq-gain} shows the change of every run, and Figure~\ref{fig:mcq-bias} relates the gain to the bias and the accuracy of the base model. English MMLU is contaminated for the MCQ runs (it rises by 6 to 9 points, and by 23 points for the English control), so we do not use it.
+
+\section*{Declaration of LLM Use}
+We used Claude Code (Anthropic) as an assistant to write, debug, and run parts of the training, evaluation, analysis, and demo code, and to help draft and edit the text of this report. We also used ChatGPT (OpenAI) for report feedback and text revision. The authors designed the study, reviewed all code, results, and text, and take full responsibility for the content.
+\end{document}

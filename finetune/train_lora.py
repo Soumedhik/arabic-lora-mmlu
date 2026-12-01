@@ -1,9 +1,11 @@
-"""LoRA fine-tuning (attention layers) on CIDAR or AlpaGasus.
+"""LoRA fine-tuning of one model on one dataset (CIDAR, AlpaGasus or the MCQ data; see pairs.py).
 
     python train_lora.py --model llama8b --data cidar --r 16 --alpha 32 --out $CKPT_DIR/llama8b_cidar_r16_a32
+    python train_lora.py --model llama8b --data mcq_ar --out $CKPT_DIR/llama8b_mcqar_r16_a32
 
-Saves only the adapter, plus run_config.json with the arguments and training log.
-The loss is on the response tokens only.
+The base model is frozen. LoRA adds a trainable low-rank update B @ A (rank r, scaled by alpha / r) to the
+four attention projections q, k, v, o. The loss is on the response tokens only (completion_only_loss).
+Saves only the adapter (a few MB), plus run_config.json with the arguments and the training log.
 """
 import argparse
 import json
@@ -16,15 +18,9 @@ from peft import LoraConfig
 from transformers import AutoModelForCausalLM, AutoTokenizer, set_seed
 from trl import SFTConfig, SFTTrainer
 
-from pairs import DATASETS, load_pairs
+from pairs import DATASETS, load_pairs  # also puts inference/ on the import path
 
-MODELS = {  # same short names as inference/models.py
-    "llama8b": "meta-llama/Llama-3.1-8B-Instruct",
-    "mistral": "mistralai/Mistral-7B-Instruct-v0.3",
-    "gemma2": "google/gemma-2-9b-it",
-    "qwen7b": "Qwen/Qwen2.5-7B-Instruct",
-    "qwen1.5b": "Qwen/Qwen2.5-1.5B-Instruct",
-}
+from models import MODELS  # noqa: E402  (inference/models.py: short name -> Hugging Face id)
 
 
 def parse_args():
@@ -57,6 +53,7 @@ def main():
     train = Dataset.from_list(load_pairs(args.data, args.train_size, args.seed))
     print(f"{args.model} on {args.data}: {len(train)} pairs, r={args.r} alpha={args.alpha}", flush=True)
 
+    # Same recipe for every run: effective batch 16, cosine schedule, bf16, 2 epochs (about 1,800 steps on MCQ)
     config = SFTConfig(
         output_dir=str(args.out),
         num_train_epochs=args.epochs,

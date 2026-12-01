@@ -1,0 +1,2 @@
+test_set,test_id,jaccard,test_question,closest_training_question
+arabicmmlu_test,amm_7271,1.0,أي من الجمل التالية صحيح,أيٌّ من الجمل التالية صحيح:

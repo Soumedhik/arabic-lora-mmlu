@@ -10,11 +10,12 @@
 # Circular 0-shot evaluation of one model (baseline + adapters). Usage (from inference/):
 #   sbatch -J debiased_<model> run_debiased.sbatch <model> [extra debiased.py args]
 set -euo pipefail
+STORE=${STORE:-/nfs-stor/$USER/arabic-lora}   # env, model cache and adapters live here
 model=$1; shift
 
 source /apps/local/anaconda3/conda_init.sh
-conda activate /l/users/$USER/envs/nlp
-export HF_HOME=/l/users/$USER/hf_cache HF_HUB_OFFLINE=1
+conda activate $STORE/envs/nlp
+export HF_HOME=$STORE/hf_cache HF_HUB_OFFLINE=1
 echo "host $(hostname)  job $SLURM_JOB_ID  model $model  args $*"
 nvidia-smi --query-gpu=name,memory.used,utilization.gpu --format=csv
 echo "=== START $(date -Is)"

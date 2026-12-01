@@ -1,12 +1,19 @@
-# evaluation env (/l/users/$USER/envs/nlp)
+# One conda environment (python 3.11) runs the demo, LoRA training and the log-probability evaluation.
+# Build it with `sbatch setup/env.sbatch`, or by hand:
+#   conda create -n arabic-lora python=3.11 && pip install -r requirements.txt
+# (on a machine without an NVIDIA GPU use the default torch wheels; the demo then runs on the CPU)
 torch==2.10.0
 transformers==5.5.4
-vllm==0.19.1
+peft==0.21.2
 huggingface_hub==1.33.0
 pyarrow==26.0.0
+matplotlib>=3.8
 
-# fine-tuning env (/l/users/$USER/envs/mmcqa-train): torch==2.10.0+cu128, transformers==5.5.4, plus
-peft==0.21.2
+# fine-tuning (finetune/train_lora.py)
 trl==1.16.0
 accelerate==1.15.0
 datasets==5.1.0
+
+# generation-based evaluation only (inference/inference.py, inference/debiased.py); install it in a separate
+# environment because it pins its own torch:
+#   vllm==0.19.1
