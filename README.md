@@ -28,7 +28,10 @@ instruction dataset, `mcqar` on 14.6k Arabic multiple-choice questions), and sco
 base model and each adapter by the probability of the option letters, in all four rotations of the options
 (the circular evaluation of the report). It prints the accuracy, the circular accuracy, how often a model gives
 the same letter whatever the content, the distribution of the answer letters, and one worked example, and it
-saves `demo_output/demo.png` and `demo_output/results.json`.
+saves `demo_output/demo.png` (answer letters, and the metrics with 95% confidence intervals),
+`demo_output/demo_questions.png` (every question in every rotation: right or wrong, and the letter answered;
+`=` marks a model that gave the same letter in all four rotations) and `demo_output/results.json`.
+`python demo.py --replot` redraws both figures from `results.json` in a second, without loading a model.
 
 Expected result: the MCQ adapter follows the content of the options (it gives the same letter in all four
 rotations for almost no question) and has the highest accuracy; with 24 questions the standard error of an

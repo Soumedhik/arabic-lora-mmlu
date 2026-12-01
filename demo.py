@@ -17,8 +17,10 @@ What it does
   4. Scores every question with the base model and each adapter by the probability of the option letters
      (inference/logprob.py), in all four rotations of the options (prompts.rotate, the "circular" evaluation).
   5. Prints accuracy, circular accuracy, how often the model answers the same letter whatever the content,
-     the answer-letter distribution, and one worked example; saves demo_output/demo.png and results.json
-     (summary and the answer of each model to every question in every rotation).
+     the answer-letter distribution, and one worked example; saves demo_output/demo.png (answer letters and the
+     metrics with 95% confidence intervals), demo_output/demo_questions.png (every question x rotation: right or
+     wrong, and the letter answered) and results.json (summary and the answer of each model to every question in
+     every rotation). `python demo.py --replot` redraws both figures from results.json without running a model.
 
 The 48 questions are a seeded random sample (seed 42) of ArabicMMLU test questions with four options, and the
 training pairs are a seeded sample of the MCQ data, so none of the questions is in the training data. With so
@@ -63,6 +65,7 @@ def parse_args():
     p.add_argument("--device", default="auto", help="auto, cpu or cuda")
     p.add_argument("--out", type=Path, default=ROOT / "demo_output")
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--replot", action="store_true", help="only redraw the figures from <out>/results.json")
     return p.parse_args()
 
 
@@ -196,50 +199,150 @@ def print_example(rows, results, i: int, why: str):
         print(f"{j:>9d} {results['Base'][i][j]['gold']:>8s}  " + "  ".join(cells))
 
 
-def plot(summary: dict, n: int, path: Path):
+TEXT, TEXT2, GRID, MISS = "#191919", "#666666", "#e3e2de", "#f1f0ee"
+METRICS = [("accuracy_original_order", "Accuracy\n(original order)"), ("accuracy_circular", "Circular\naccuracy"),
+           ("accuracy_all_rotations", "Right in all\n4 rotations"), ("same_letter_in_all_rotations", "Same letter in\nall 4 rotations")]
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% Wilson interval of a proportion k/n (well behaved at 0 and 1, unlike p +- 1.96 SE)."""
+    if n == 0:
+        return 0.0, 0.0
+    p = k / n
+    c = (p + z * z / (2 * n)) / (1 + z * z / n)
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return max(0.0, c - h), min(1.0, c + h)
+
+
+def metric_intervals(questions: list[dict], name: str) -> dict:
+    """95% intervals of the metrics over questions. The 4 rotations of a question are not independent, so circular
+    accuracy uses the spread of the per-question means (normal approximation); the others are proportions of
+    questions (Wilson)."""
+    n = len(questions)
+    rot = [[q["rotations"][j][name] for j in range(N_OPTIONS)] for q in questions]
+    out = {}
+    for key, k in (("accuracy_original_order", sum(r[0]["correct"] for r in rot)),
+                   ("accuracy_all_rotations", sum(all(c["correct"] for c in r) for r in rot)),
+                   ("same_letter_in_all_rotations", sum(len({c["pred"] for c in r}) == 1 for r in rot))):
+        out[key] = wilson(k, n)
+    per_q = [sum(c["correct"] for c in r) / N_OPTIONS for r in rot]
+    mean = sum(per_q) / n
+    se = math.sqrt(sum((x - mean) ** 2 for x in per_q) / (n - 1) / n) if n > 1 else 0.0
+    out["accuracy_circular"] = (max(0.0, mean - 1.96 * se), min(1.0, mean + 1.96 * se))
+    return out
+
+
+def _style(ax):
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color(GRID)
+    ax.tick_params(colors=TEXT2, labelcolor=TEXT)
+    ax.yaxis.grid(True, color=GRID, lw=0.8)
+    ax.set_axisbelow(True)
+
+
+def plot(summary: dict, questions: list[dict], out_dir: Path):
+    """demo.png: answer-letter shares and the metrics with 95% intervals; demo_questions.png: every question."""
     try:
         import matplotlib
 
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError:
-        print("matplotlib not installed: skipping the figure")
+        print("matplotlib not installed: skipping the figures")
         return
-    names = list(summary)
-    fig, (a, b) = plt.subplots(1, 2, figsize=(11, 3.8), gridspec_kw={"width_ratios": [1.1, 1]})
+    names, n = list(summary), len(questions)
+    fig, (a, b) = plt.subplots(1, 2, figsize=(12.5, 4.2), gridspec_kw={"width_ratios": [1, 1.25]})
     w = 0.8 / len(names)
     for k, name in enumerate(names):
         d = summary[name]["answer_letter_share_all_rotations"]
         xs = [x + (k - (len(names) - 1) / 2) * w for x in range(N_OPTIONS)]
-        a.bar(xs, [100 * d[l] for l in LETTERS[:N_OPTIONS]], w, color=COLORS.get(name, "#8d8c86"), label=name)
-    a.axhline(25, color="#0b0b0b", lw=0.8, ls="--", label="correct answer (25% each letter)")
+        a.bar(xs, [100 * d[l] for l in LETTERS[:N_OPTIONS]], w * 0.92, color=COLORS.get(name, "#8d8c86"), label=name)
+    a.axhline(25, color=TEXT, lw=0.8, label="correct answer (25% each letter)")
     a.set_xticks(range(N_OPTIONS), LETTERS[:N_OPTIONS])
-    a.set_ylabel("% of answers (all rotations)")
-    a.set_title("Which letter does the model answer?", loc="left", fontsize=10)
-    top = max(100 * summary[n]["answer_letter_share_all_rotations"][l] for n in names for l in LETTERS[:N_OPTIONS])
+    a.set_ylabel("% of answers (all rotations)", color=TEXT2)
+    a.set_title("Which letter does the model answer?", loc="left", fontsize=10, color=TEXT)
+    top = max(100 * summary[m]["answer_letter_share_all_rotations"][l] for m in names for l in LETTERS[:N_OPTIONS])
     a.set_ylim(0, max(top, 25) * 1.35)  # room for the legend above the bars
     a.legend(frameon=False, fontsize=8, ncol=2, loc="upper left")
-    metrics = [("accuracy_original_order", "Accuracy\n(original order)"), ("accuracy_circular", "Circular\naccuracy"),
-               ("same_letter_in_all_rotations", "Same letter in\nall 4 rotations")]
     for k, name in enumerate(names):
-        xs = [x + (k - (len(names) - 1) / 2) * w for x in range(len(metrics))]
-        vals = [100 * summary[name][m] for m, _ in metrics]
-        b.bar(xs, vals, w, color=COLORS.get(name, "#8d8c86"))
-        for x, v in zip(xs, vals):
-            b.text(x, v + 1, f"{v:.0f}", ha="center", va="bottom", fontsize=7)
-    b.set_xticks(range(len(metrics)), [t for _, t in metrics], fontsize=8)
-    b.set_ylabel("%")
-    b.set_title(f"{n} questions, 4 rotations each", loc="left", fontsize=10)
+        ci = metric_intervals(questions, name)
+        xs = [x + (k - (len(names) - 1) / 2) * w for x in range(len(METRICS))]
+        vals = [100 * summary[name][m] for m, _ in METRICS]
+        lo = [v - 100 * ci[m][0] for v, (m, _) in zip(vals, METRICS)]
+        hi = [100 * ci[m][1] - v for v, (m, _) in zip(vals, METRICS)]
+        b.bar(xs, vals, w * 0.92, color=COLORS.get(name, "#8d8c86"), label=name)
+        b.errorbar(xs, vals, yerr=[lo, hi], fmt="none", ecolor=TEXT, elinewidth=0.9, capsize=2.5, capthick=0.9)
+        for x, v, h in zip(xs, vals, hi):
+            b.text(x, v + h + 1.2, f"{v:.0f}", ha="center", va="bottom", fontsize=7, color=TEXT)
+    b.set_xticks(range(len(METRICS)), [t for _, t in METRICS], fontsize=8)
+    b.set_ylabel("% of questions", color=TEXT2)
+    b.set_ylim(0, 105)
+    b.set_title(f"{n} questions, 4 rotations each (bars: 95% confidence intervals)", loc="left", fontsize=10, color=TEXT)
+    b.legend(frameon=False, fontsize=8, ncol=len(names), loc="upper right")
     for ax in (a, b):
-        for s in ("top", "right"):
-            ax.spines[s].set_visible(False)
+        _style(ax)
     fig.tight_layout()
-    fig.savefig(path, dpi=160)
+    fig.savefig(out_dir / "demo.png", dpi=160)
+    plt.close(fig)
+    print(f"figure: {out_dir / 'demo.png'}")
+    plot_questions(questions, names, out_dir / "demo_questions.png", plt)
+
+
+def plot_questions(questions: list[dict], names: list[str], path: Path, plt):
+    """One row per question, one block of 4 cells (rotations) per model. A filled cell is a right answer, a gray
+    cell a wrong one; the letter is the model's answer. "=" marks a model that gave the same letter in all four
+    rotations, i.e. ignored the content. Rows are sorted by the total number of right answers."""
+    from matplotlib.patches import Rectangle
+
+    def n_right(q):
+        return sum(q["rotations"][j][m]["correct"] for m in names for j in range(N_OPTIONS))
+
+    qs = sorted(questions, key=n_right, reverse=True)
+    n, gap = len(qs), 1.6
+    block = N_OPTIONS + 0.9 + gap          # 4 cells, the "=" column, the gap to the next model
+    width = len(names) * block
+    fig, ax = plt.subplots(figsize=(1.9 + 0.36 * width, 1.3 + 0.24 * n))
+    for k, m in enumerate(names):
+        x0 = k * block
+        color = COLORS.get(m, "#8d8c86")
+        ink = "#ffffff" if m == "Base" else TEXT   # contrast of the letter on the filled cell
+        ax.text(x0 + N_OPTIONS / 2, -1.45, m, ha="center", va="bottom", fontsize=9, color=TEXT, weight="bold")
+        for j in range(N_OPTIONS):
+            ax.text(x0 + j + 0.5, -0.35, f"rot {j}", ha="center", va="bottom", fontsize=6.5, color=TEXT2)
+        for i, q in enumerate(qs):
+            cells = [q["rotations"][j][m] for j in range(N_OPTIONS)]
+            for j, c in enumerate(cells):
+                ax.add_patch(Rectangle((x0 + j + 0.06, i + 0.06), 0.88, 0.88, facecolor=color if c["correct"] else MISS,
+                                       edgecolor="none"))
+                ax.text(x0 + j + 0.5, i + 0.52, c["pred"], ha="center", va="center", fontsize=7,
+                        color=ink if c["correct"] else TEXT2)
+            if len({c["pred"] for c in cells}) == 1:
+                ax.text(x0 + N_OPTIONS + 0.45, i + 0.52, "=", ha="center", va="center", fontsize=9, color=TEXT)
+        right = sum(q["rotations"][j][m]["correct"] for q in qs for j in range(N_OPTIONS))
+        ax.text(x0 + N_OPTIONS / 2, n + 0.25, f"{100 * right / (n * N_OPTIONS):.0f}% right", ha="center", va="top",
+                fontsize=8, color=TEXT)
+    for i, q in enumerate(qs):
+        task = q["task"] if len(q["task"]) <= 30 else q["task"][:29] + "."
+        ax.text(-0.25, i + 0.52, f"{task}  {q['id']}", ha="right", va="center", fontsize=7, color=TEXT2)
+    ax.set_xlim(-0.2, width - gap + 0.2)
+    ax.set_ylim(n + 1.2, -1.9)
+    ax.axis("off")
+    fig.text(0.01, 0.005, "Filled: right answer, gray: wrong; the letter is the answer given. '=': same letter in all 4 "
+             "rotations (the content is ignored). Rows sorted by total right answers.", fontsize=7, color=TEXT2)
+    fig.tight_layout(rect=(0, 0.02, 1, 1))
+    fig.savefig(path, dpi=160, bbox_inches="tight")
+    plt.close(fig)
     print(f"figure: {path}")
 
 
 def main():
     args = parse_args()
+    if args.replot:
+        saved = json.loads((args.out / "results.json").read_text(encoding="utf-8"))
+        plot(saved["summary"], saved["questions"], args.out)
+        return
     set_seed(args.seed)
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
     rows = json.loads(args.questions.read_text(encoding="utf-8"))[: args.n]
@@ -293,8 +396,8 @@ def main():
     print_table(summary, len(rows))
     i, why = pick_example(rows, results, conditions)
     print_example(rows, results, i, why)
-    plot(summary, len(rows), args.out / "demo.png")
-    save_results(args.out / "results.json", args.model, rows, results, summary)
+    saved = save_results(args.out / "results.json", args.model, rows, results, summary)
+    plot(summary, saved["questions"], args.out)
     print(f"results: {args.out / 'results.json'}   total time {time.time() - t0:.0f}s")
 
 
@@ -305,8 +408,9 @@ def save_results(path: Path, model_name: str, rows, results, summary):
                                  **{name: {"pred": results[name][i][j]["pred"], "correct": results[name][i][j]["correct"],
                                            "prob": round(max(results[name][i][j]["probs"]), 3)} for name in results}}
                                 for j in range(N_OPTIONS)]} for i, r in enumerate(rows)]
-    path.write_text(json.dumps({"model": model_name, "n_questions": len(rows),
-                                "summary": summary, "questions": questions}, indent=1), encoding="utf-8")
+    saved = {"model": model_name, "n_questions": len(rows), "summary": summary, "questions": questions}
+    path.write_text(json.dumps(saved, indent=1), encoding="utf-8")
+    return saved
 
 
 if __name__ == "__main__":
