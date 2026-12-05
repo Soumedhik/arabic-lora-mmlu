@@ -14,7 +14,7 @@ models=(); extra=()
 while (($#)); do [[ $1 == -- ]] && { shift; extra=("$@"); break; }; models+=("$1"); shift; done
 
 source /apps/local/anaconda3/conda_init.sh
-conda activate $STORE/envs/nlp
+conda activate $STORE/envs/vllm     # vLLM environment (requirements-vllm.txt)
 export HF_HOME=$STORE/hf_cache HF_HUB_OFFLINE=1
 echo "host $(hostname)  job $SLURM_JOB_ID  models ${models[*]}  extra ${extra[*]}"
 nvidia-smi --query-gpu=name,memory.used,utilization.gpu --format=csv

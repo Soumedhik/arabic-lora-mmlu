@@ -14,7 +14,7 @@ STORE=${STORE:-/nfs-stor/$USER/arabic-lora}   # env, model cache and adapters li
 model=$1; shift
 
 source /apps/local/anaconda3/conda_init.sh
-conda activate $STORE/envs/nlp
+conda activate $STORE/envs/vllm     # vLLM environment (requirements-vllm.txt)
 export HF_HOME=$STORE/hf_cache HF_HUB_OFFLINE=1
 echo "host $(hostname)  job $SLURM_JOB_ID  model $model  args $*"
 nvidia-smi --query-gpu=name,memory.used,utilization.gpu --format=csv

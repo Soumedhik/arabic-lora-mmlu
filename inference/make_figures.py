@@ -1,6 +1,6 @@
 """Figures for the MCQ results (no GPU needed).
 
-    python make_figures.py ../outputs ../report/figures [--png]    # --png also writes a preview next to each pdf
+    python make_figures.py ../outputs ../figures [--png]    # --png also writes a preview next to each pdf
 
 Reads <outputs>/logprob/baseline and <outputs>/logprob/lora/<run> (circular ArabicMMLU, 0-shot answers)
 and writes fig_letters.pdf, fig_mcq_gain.pdf, fig_mcq_controls.pdf, fig_mcq_bias.pdf and fig_cidar_lr.pdf

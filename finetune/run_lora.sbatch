@@ -24,13 +24,13 @@ if [[ -f $ckpt/adapter_model.safetensors ]]; then
   echo "=== adapter exists, skipping training"
 else
   echo "=== TRAIN START $(date -Is)"
-  conda activate $STORE/envs/mmcqa-train
+  conda activate $STORE/envs/nlp    # training environment (requirements.txt)
   python train_lora.py --model "$model" --out "$ckpt" "$@"
   echo "=== TRAIN END $(date -Is)"
 fi
 
 echo "=== EVAL START $(date -Is)"
-conda activate $STORE/envs/nlp
+conda activate $STORE/envs/vllm     # generation-based evaluation (requirements-vllm.txt)
 cd ../inference
 python inference.py --model "$model" --adapter "$ckpt" --output_dir "../outputs/lora/$run"
 echo "=== EVAL END $(date -Is)"

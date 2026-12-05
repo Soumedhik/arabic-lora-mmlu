@@ -1,0 +1,7 @@
+# Second conda environment (python 3.11), only for the generation-based evaluation:
+# inference/inference.py and inference/debiased.py (the CIDAR study, tables tab:main and tab:circular).
+# vLLM pins its own torch and transformers, so it cannot share the environment of requirements.txt.
+# Build it with `sbatch setup/env.sbatch` (as $STORE/envs/vllm), or by hand:
+#   conda create -n arabic-lora-vllm python=3.11 && pip install -r requirements-vllm.txt
+vllm==0.19.1
+pyarrow==26.0.0

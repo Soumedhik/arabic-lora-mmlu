@@ -45,7 +45,8 @@ not the gain.
 ```
 demo.py                  the demo (above)
 demo/                    48 sample test questions, 1,024 MCQ training pairs, two small LoRA adapters
-requirements.txt         dependencies
+requirements.txt         dependencies (demo, training, log-probability evaluation, analysis)
+requirements-vllm.txt    dependencies of the generation-based evaluation (separate environment, vLLM)
 setup/                   build the conda environment, download models and datasets (Slurm)
 finetune/
   pairs.py               training data: cidar, alpagasus, mcq_ar, and the controls mcq_ar_random, mcq_en
@@ -69,7 +70,6 @@ inference/
   check_overlap.py       near-duplicates between MCQ training and test       (no GPU)
   run_*.sbatch           Slurm jobs for the scripts above
 outputs/                 every evaluation result: per-question answers (zipped) and summaries
-report/                  the report (NeurIPS template, FinalReport_mcq.tex) and its figures
 ```
 
 Adapter runs are named `<model>_<data>_r<rank>_a<alpha>`, plus `_s<seed>`, `_n<train size>` or
@@ -77,9 +77,15 @@ Adapter runs are named `<model>_<data>_r<rank>_a<alpha>`, plus `_s<seed>`, `_n<t
 
 ## Setup
 
-**Dependencies.** One conda environment with python 3.11 and `requirements.txt` runs the demo, training and
-the log-probability evaluation. The generation scripts (`inference.py`, `debiased.py`) also need vLLM, in a
-separate environment because it pins its own torch.
+**Dependencies.** Two conda environments, both python 3.11; `sbatch setup/env.sbatch` builds both:
+
+| Environment | Packages | Runs |
+|---|---|---|
+| `$STORE/envs/nlp` | `requirements.txt` | the demo, LoRA training, log-probability evaluation, all analysis scripts |
+| `$STORE/envs/vllm` | `requirements-vllm.txt` | the generation-based evaluation (`inference.py`, `debiased.py`) |
+
+vLLM pins its own torch and transformers, so it needs its own environment. Each `.sbatch` file activates the
+right one. Only the `nlp` environment is needed for the demo and for every table and figure from `outputs/`.
 
 **Datasets.** All are public on the Hugging Face Hub:
 
@@ -94,7 +100,7 @@ The scripts read models and datasets from the local cache only (`HF_HUB_OFFLINE=
 
 ```
 cd setup
-sbatch env.sbatch          # conda env in $STORE/envs/nlp (or: pip install -r ../requirements.txt)
+sbatch env.sbatch          # conda envs $STORE/envs/nlp and $STORE/envs/vllm (or pip install -r each requirements file)
 hf auth login              # Llama-3.1 is gated: accept its license on the Hub first
 sbatch download.sbatch     # datasets + Llama-3.1-8B; ALL_MODELS=1 adds the other four models
 ```
@@ -128,7 +134,7 @@ cd inference
 python report.py ../outputs                       # tab:main
 python debiased_report.py ../outputs/debiased     # tab:circular
 python compare_runs.py ../outputs --model llama8b --runs llama8b_cidar_r16_a32 llama8b_mcqar_r16_a32   # tab:mcq
-python make_figures.py ../outputs ../report/figures
+python make_figures.py ../outputs ../figures       # the MCQ figures of the report, written to figures/
 python error_analysis.py ../outputs --shots 0
 python fertility.py
 ```
